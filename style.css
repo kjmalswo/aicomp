@@ -111,7 +111,10 @@ main { padding:var(--pad); min-width:0 }
 header,.actions,.time,.clock,.company,.tags,.steps,.stat-label,.brand,.person,.legend,.progress,.strip { display:flex; align-items:center }
 header { min-height:44px; gap:18px; margin-bottom:calc(var(--gap) + 4px) }
 .company { gap:8px; padding-left:16px; border-left:var(--stroke); overflow-wrap:anywhere; font-size:14px; color:var(--muted); max-width:30% }
-.time { margin-left:auto; gap:9px; font-size:14px; font-weight:550; letter-spacing:.01em }
+.time { position:relative; padding:5px 0 8px; margin-left:auto; gap:9px; font-size:14px; font-weight:550; letter-spacing:.01em }
+time { color:var(--mint); font-variant-numeric:tabular-nums; font-size:13px }
+.day-track { position:absolute; left:0; right:0; bottom:0; height:3px; background:#ffffff29; border-radius:5px; overflow:hidden }
+#day-fill { display:block; height:100%; transform-origin:left; background:linear-gradient(90deg,#9ccaff,var(--mint)) }
 .clock { border:1px solid #ffffff30; background:#19143245; border-radius:12px; padding:4px; gap:2px }
 .clock button { border:0; border-radius:8px; min-height:32px; width:37px; padding:0; color:#eeebff; font-size:13px }
 .clock .selected { background:#ffffff3b; color:white }
@@ -194,8 +197,23 @@ header { min-height:44px; gap:18px; margin-bottom:calc(var(--gap) + 4px) }
 .donut span { font-size:12px; color:var(--muted) }
 .donut strong { font-size:clamp(18px,1.55vw,27px); letter-spacing:-.035em }
 .shares { flex:1; min-width:128px }
-.shares .row { gap:6px; font-size:clamp(12px,.97vw,16px); padding:11px 0 }
-.shares .row>span { color:white }
+.shares button.row { width:100%; min-height:0; border-radius:0; font-weight:500; justify-content:start; gap:6px; font-size:clamp(12px,.97vw,16px); padding:11px 0 }
+.shares .row>span { color:white; white-space:normal; text-align:left }
+.shares .row>b { margin-left:auto }
+.shares .row .icon { color:var(--muted) }
+.company-link { padding:0 5px; min-height:28px }
+.tiers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--gap); margin-top:14px }
+.tiers .row { padding:14px; border-radius:12px; background:#18102e33 }
+.tiers b { color:var(--mint); font-size:18px }
+#plans label { margin-bottom:15px }
+.scroll,.rank-list .table-wrap { overflow:auto; scrollbar-width:thin; scrollbar-color:#dcd2ff66 transparent; overscroll-behavior:contain }
+.news { max-height:235px; margin-top:12px; padding-right:10px }
+.news .row>span { flex:none }
+.reviews { max-height:min(46vh,390px); padding-right:5px }
+.reviews>.panel { flex:none }
+.rank-list .table-wrap { max-height:340px }
+.rank-list th { position:sticky; top:0; background:#423466 }
+dialog:has(table) { width:min(620px,94vw) }
 .shares .row+.row { border-top:1px solid #ffffff1a }
 .mobile { display:none }
 .strip { font-size:14px; gap:18px; margin-bottom:20px; padding-bottom:16px; color:var(--muted); border-bottom:var(--stroke) }
@@ -226,8 +244,9 @@ form.stack,.fields,.summary,.panel .cards { margin-top:20px }
 .size strong { font-size:22px }
 .size:has(input:checked) { border-color:var(--mint); background:#b8fff31c }
 .size .row:first-of-type { margin-top:14px }
-.progress { margin:18px 0; gap:15px; font-size:14px }
-progress { flex:1; height:12px; accent-color:var(--mint); min-width:0; max-width:480px }
+.progress { margin:18px 0; flex-direction:column; align-items:stretch; max-width:480px }
+.progress .row { padding:0 0 6px; font-size:13px }
+progress { height:12px; width:100%; accent-color:var(--mint); min-width:0 }
 .hero.working { padding-block:20px }
 .working h2 { margin:6px 0 }
 .working .progress { max-width:75%; margin:10px 0 16px }
@@ -314,6 +333,11 @@ dialog .row>span { flex:none }
   h1 { font-size:21px }
   .notice { margin-left:auto; margin-right:-7px }
   .company { display:flex; max-width:38%; font-size:12px; padding-left:8px }
+  .tiers { gap:7px }
+  .tiers .row { flex-direction:column; padding:10px 4px; gap:4px; font-size:12px }
+  .tiers b { font-size:16px }
+  .reviews { max-height:52vh }
+  .news .row { font-size:12px }
   .time { order:1; margin-left:0; width:calc(100% - 152px); gap:6px; font-size:13px }
   .clock { order:2; margin-left:auto; padding:3px }
   .clock button { min-height:28px; width:31px; font-size:12px }
@@ -355,7 +379,8 @@ dialog .row>span { flex:none }
 }
 @media (max-width:375px) {
   .hero::after { background-size:265px auto }
-  .time { font-size:12px }
+  .time { font-size:11px; gap:3px }
+  .time time { font-size:11px }
   .time .icon { display:none }
   .market,.graph { padding:12px }
   .shares .row { font-size:11px }

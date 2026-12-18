@@ -15,6 +15,21 @@ function createGame(db, saved) {
     log: [], ledger: [], unread: false, investments: 0, records: [], won: false, target: false
   };
   const s = state;
+  // Older saves stored two prices per model. The newest active model sets its tier's initial fee.
+  if (!s.plans) {
+    s.plans = db.plans.map(plan => plan.monthly);
+    for (const m of s.models) {
+      m.plan = m.size;
+      if (!m.retired) s.plans[m.plan] = m.prices[0];
+      m.api = m.prices[1];
+      delete m.prices;
+    }
+  }
+  const prices = m => [s.plans[m.plan], m.api];
+  function setPlans(monthly) {
+    s.plans = monthly;
+    news('plansChanged');
+  }
   const limitPush = (list, item) => {
     list.unshift(item);
     list.length = Math.min(list.length, r.logLimit);
@@ -76,7 +91,7 @@ function createGame(db, saved) {
   }
   function begin(name, size, base) {
     if (!staffed() || s.project) return;
-    name = validate(name,[...s.models.map(m=>m.name),...rivals().map(m=>m.name)]);
+    name = validate(name,[...s.models.map(m=>m.name),...rivals().flatMap(c=>c.models.map(m=>m.name))]);
     const prior = s.models[base];
     const learning = Math.min(s.models.length * r.learning, r.learningLimit);
     const abilities = agencies.map((_,i) => startAbility(i));
@@ -118,12 +133,12 @@ function createGame(db, saved) {
   }
   const estimate = p => p.abilities.map(n => score(n <= r.softCap ? n :
     r.softCap + (r.limit-r.softCap)*(1-Math.exp(-(n-r.softCap)/r.tail))));
-  function launch(prices) {
+  function launch(plan,api) {
     const p = s.project;
     if (!p || p.stage !== stages.length) return;
     s.models.push({
       name:p.name, day:s.day, size:p.size, abilities:estimate(p), reviews:agencies.map(()=>null),
-      share:0, prices, retired:false
+      share:0, plan, api, retired:false
     });
     s.team.forEach(p => p.skill = Math.min(r.experienceCap,p.skill+r.experience));
     news('released',{name:p.name});
@@ -136,8 +151,8 @@ function createGame(db, saved) {
     m.reviews[i] = {end:s.day+a.days};
     news('ordered',{model:m.name,agency:a.name});
   }
-  function reprice(id,prices) {
-    s.models[id].prices = prices;
+  function reprice(id,plan,api) {
+    Object.assign(s.models[id],{plan,api});
     news('changed',{name:s.models[id].name});
   }
   function retire(id) {
@@ -146,24 +161,38 @@ function createGame(db, saved) {
     m.share = 0;
     m.retired = true;
   }
+  function attraction(quality,[sub,api]) {
+    return Math.exp(quality*r.sensitivity)*(start.subscription/sub)**r.priceWeight*(start.api/api)**r.apiWeight;
+  }
   function rivals() {
     return s.rivals.map((c,i) => {
       const info = db.rivals[i];
-      const scores = info.offsets.map(n => score(c.rating+n*(r.scoreTop-c.rating)/r.npcGap));
-      return {...c, company: info.name, name: info.model+' '+c.version, prices:info.prices, scores, rating:score(avg(scores)), logo:info.logo, color:info.color};
+      const identity = {company:info.name, logo:info.logo, color:info.color};
+      const models = db.npcLineup.map((spec,size)=>{
+        // Smaller variants close part of the gap as the company's research improves.
+        const rating = c.rating - spec.penalty*Math.min(1,(r.limit-c.rating)/r.npcGap);
+        const scores = info.offsets.map(n=>score(rating+n*(r.scoreTop-rating)/r.npcGap));
+        const prices = [Math.round(info.prices[0]*spec.subFactor), info.prices[1]*spec.apiFactor];
+        return {...identity, size, name:info.model+' '+c.version+spec.suffix, scores, rating:score(avg(scores)), prices};
+      });
+      const weights = models.map(m=>attraction(m.rating,m.prices));
+      const total = sum(weights);
+      models.forEach((m,j)=>m.share=c.share*weights[j]/total);
+      const best = models.reduce((a,b)=>a.rating>b.rating?a:b);
+      return {...best, ...c, rating:best.rating, models, demand:Math.max(...weights)};
     });
   }
   const active = () => s.models.filter(m => !m.retired);
   const share = () => sum(active().map(m=>m.share));
   const reports = m => m.reviews.map(item=>item?.score);
   function leaderboard() {
-    return rivals().concat(active().map(m => {
+    return rivals().flatMap(c=>c.models).concat(active().map(m => {
       const scores = reports(m);
       return {...m, ...db.player, company:s.name, scores, rating:scores.every(Number.isFinite) ? score(avg(scores)) : null};
     }));
   }
   function modelIncome(m) {
-    const [sub,api] = m.prices;
+    const [sub,api] = prices(m);
     const users = Math.round(s.users*m.share);
     const subscribers = Math.round(users * r.paidRate * (start.subscription/sub)**r.conversion);
     const tokens = users*r.apiVolume*(start.api/api)**r.apiElasticity;
@@ -187,14 +216,11 @@ function createGame(db, saved) {
   }
   function compete() {
     const ours = active(), companies = rivals();
-    function attraction(quality,[sub,api]) {
-      return Math.exp(quality*r.sensitivity)*(start.subscription/sub)**r.priceWeight*(start.api/api)**r.apiWeight;
-    }
-    const weights = companies.map(c=>attraction(c.rating,c.prices));
+    const weights = companies.map(c=>c.demand);
     const own = ours.map(m => {
       const verified = reports(m).filter(Number.isFinite);
       const quality = verified.length ? avg(m.abilities)*r.mix+avg(verified)*(1-r.mix) : avg(m.abilities);
-      return attraction(quality,m.prices)*(r.trust+verified.length*r.reviewBonus);
+      return attraction(quality,prices(m))*(r.trust+verified.length*r.reviewBonus);
     });
     // Multiple releases share one brand's demand, split by each model's appeal.
     const brand = own.length ? Math.max(...own)*(r.brand+r.loyalty*share()) : 0;
@@ -231,9 +257,8 @@ function createGame(db, saved) {
     }
     compete();
     s.cash += finances().net/r.month;
-    const board = leaderboard();
-    const best = Math.max(0,...board.filter(m=>m.company===s.name).map(m=>m.rating));
-    s.records.push([...rivals().map(c=>c.rating),best || null]);
+    const best = Math.max(0,...active().map(m=>reports(m)).filter(scores=>scores.every(Number.isFinite)).map(scores=>score(avg(scores))));
+    s.records.push([...s.rivals.map(c=>c.rating),best || null]);
     if (s.records.length > r.history) s.records.shift();
     if (!s.target && share()*r.percent>=r.target) {
       s.target = true;
@@ -248,5 +273,5 @@ function createGame(db, saved) {
     return pause || s.cash < 0;
   }
   return {s,fmt,found,hire,dismiss,refill,staffed,has,payroll,begin,choose,option,cancel,estimate,launch,review,
-    reprice,retire,active,share,reports,rivals,leaderboard,modelIncome,finances,invest,tick};
+    setPlans,prices,reprice,retire,active,share,reports,rivals,leaderboard,modelIncome,finances,invest,tick};
 }

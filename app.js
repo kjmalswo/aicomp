@@ -5,7 +5,9 @@ document.title = db.title;
 let saved;
 try { saved = JSON.parse(localStorage.getItem(db.saveKey)); } catch {}
 let game = createGame(db,saved), s = game.s;
+let fraction = 0, previousFrame = 0, resumeSpeed = 1;
 let page = 'home', speed = 0, timer, toastTimer, range = r.range[0], ranking = -1;
+let benchSize = game.active().at(-1)?.size ?? start.size;
 let menuOpen = false, previousSpeed = 0, saveFailed = false;
 const f = game.fmt;
 const esc = str => String(str).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -39,13 +41,20 @@ function sidebar() {
     <div class="side-bottom">${btn('help',icon('help')+t.help)}${btn('save',icon('save')+t.save)}${btn('settings',icon('settings')+t.settings)}</div>
   </aside>`;
 }
+function timeOfDay() {
+  const minutes = Math.floor(fraction*r.hours*r.minutes);
+  return [Math.floor(minutes/r.minutes),minutes%r.minutes]
+    .map(n=>String(n).padStart(r.clockDigits,'0')).join(':');
+}
 function header() {
   const heading = nav.find(([id])=>id===page)[1];
   return `<header>
     ${tool('menu',t.menu,'menu','mobile')}
     <h1>${heading}</h1>
     ${s.name?`<span class="company">${icon('building',16)}${esc(s.name)}</span>`:''}
-    <div class="time">${icon('calendar',17)}${dayString(s.day)}</div>
+    <div class="time" title="${t.shortcut}">${icon('calendar',17)}${dayString(s.day)}
+      <time id="clock-time">${timeOfDay()}</time>
+      <span class="day-track"><span id="day-fill" style="transform:scaleX(${fraction})"></span></span></div>
     <div class="clock">${r.speeds.map(v=>{
       const label = !v?t.pause:v===1?t.play:f('speed',{n:v});
       return btn('speed '+v,!v?icon('pause',16):v===1?icon('play',16):v+'×',speed===v?'selected':'',`title="${label}" aria-label="${label}"`);
@@ -78,7 +87,7 @@ function hero() {
     } else {
       const last = game.active().at(-1);
       if (last && last.reviews.some(item=>!item)) {
-        badge=t.compare; heading=t.benchmarkTitle; controls=cta('go bench',t.request,t.benchHint);
+        badge=t.compare; heading=t.benchmarkTitle; controls=cta('bench '+last.size,t.request,t.benchHint);
       } else {
         badge=s.won?t.leader:t.ready;
         heading=s.models.length?t.next:t.first;
@@ -155,8 +164,16 @@ function performanceChart() {
 }
 function companies() {
   const list = game.rivals();
-  if (s.name) list.push({...db.player,company:s.name,share:game.share()});
+  if (s.name) list.push({...db.player,company:s.name,share:game.share(),
+    models:game.active().map(m=>({...m,prices:game.prices(m)}))});
+  for (const c of list) c.models.sort((a,b)=>b.share-a.share);
   return list.sort((a,b)=>b.share-a.share);
+}
+function breakdown(index) {
+  const c=companies()[index];
+  const rows=c.models.map(m=>[esc(m.name),c.share?pct(m.share/c.share):'—',pct(m.share),people(m.share*s.users)]);
+  openDialog(esc(c.company)+' · '+t.breakdown,rows.length ?
+    table([t.model,t.within,t.market,t.users],rows) : '<p>'+t.emptyModels+'</p>');
 }
 function donut() {
   const list = companies();
@@ -169,7 +186,9 @@ function donut() {
   }).join('');
   return `<section class="panel market">${title(t.market,more('market',t.market))}
     <div class="split"><div class="donut"><svg viewBox="0 0 120 120">${arcs}</svg><div><span>${t.totalUsers}</span><strong>${f('many',{n:num(s.users/r.largeUnit)})}</strong></div></div>
-    <div class="shares">${list.map(c=>row(dot(c.color)+esc(c.company),pct(c.share))).join('')}</div></div></section>`;
+    <div class="shares">${list.map((c,i)=>btn('breakdown '+i,
+      '<span>'+dot(c.color)+esc(c.company)+'</span><b>'+pct(c.share)+'</b>'+icon('right',13),
+      'row plain','title="'+t.breakdown+'"')).join('')}</div></div></section>`;
 }
 function home() {
   return wrap(stats()+hero()+`<div class="charts">${performanceChart()}${donut()}</div>`,'dashboard');
@@ -193,7 +212,9 @@ function team() {
 }
 function progress() {
   const task=s.project.task, left=task.end-s.day;
-  return `<div class="progress"><progress max="${task.duration}" value="${task.duration-left}"></progress>${f('left',{n:left})}</div>`;
+  return `<div class="progress"><div class="row"><time id="task-time">${timeOfDay()}</time>
+    <span>${f('left',{n:left})}</span></div>
+    <progress id="task-progress" max="${task.duration}" value="${task.duration-left+fraction}"></progress></div>`;
 }
 function lab() {
   if (!game.staffed()) return empty(t.hireHint,'go team',t.hireGo);
@@ -221,22 +242,32 @@ function lab() {
   }).join('')}</div>`;
   return wrap(title(esc(p.name)+' · '+db.sizes[p.size].name,btn('stop',t.stop,'subtle'))+timeline+body);
 }
+const priceInput = (name,value,[min,max,step]) =>
+  `<input type="number" name="${name}" min="${min}" max="${max}" step="${step}" value="${value}" required>`;
+function planForm() {
+  return `<form id="plans"><p>${t.plansHint}</p>
+    ${db.plans.map((plan,i)=>field(plan.name+' · '+t.subscription+' ('+db.currency+')',priceInput('plan'+i,s.plans[i],r.subscriptionRange))).join('')}
+    ${submit(t.change)}</form>`;
+}
 function priceForm(id) {
-  const m = s.models[id], values=m?.prices??[start.subscription,start.api];
-  const input = (i,[min,max,step]) => `<input type="number" name="price${i}" min="${min}" max="${max}" step="${step}" value="${values[i]}" required>`;
+  const m = s.models[id], plan=m?.plan??s.project.size;
+  const select = '<select name="plan">'+db.plans.map((tier,i)=>
+    `<option value="${i}" ${i===plan?'selected':''}>${tier.name} · ${price(s.plans[i])}</option>`).join('')+'</select>';
   return `<form id="pricing" data-id="${id??''}"><div class="fields">
-    ${field(t.subscription+' ('+db.currency+')',input(0,r.subscriptionRange))}
-    ${field(t.api+' ('+db.currency+' / '+t.unit+')',input(1,r.apiRange))}</div>
+    ${field(t.plan,select)}
+    ${field(t.api+' ('+db.currency+' / '+t.unit+')',priceInput('api',m?.api??start.api,r.apiRange))}</div>
     <p>${t.priceHint}</p>${submit(m?t.change:t.release)}</form>`;
 }
 function models() {
-  if (!s.models.length) return empty(t.emptyModels,'go lab',t.new);
-  return wrap(title(t.myModels,btn('go lab',t.new,'primary'))+s.models.map((m,id)=>{
+  const plans=panel(title(t.plans,btn('plans',t.subscription+' '+t.change,'subtle'))+
+    '<div class="tiers">'+db.plans.map((plan,i)=>row(plan.name,price(s.plans[i]))).join('')+'</div>');
+  if (!s.models.length) return wrap(plans+empty(t.emptyModels,'go lab',t.new));
+  return wrap(plans+title(t.myModels,btn('go lab',t.new,'primary'))+s.models.map((m,id)=>{
     const income=game.modelIncome(m);
     return panel(title(esc(m.name)+' · '+db.sizes[m.size].name, m.retired?t.retired:t.active)+`
-      <small>${t.releaseDate} ${dayString(m.day)}</small>
-      <div class="summary">${row(t.users,people(income.users))}${row(t.revenue,money(income.apiIncome+income.subIncome))}${row(t.subscription,price(m.prices[0]))}${row(t.api,price(m.prices[1]))}</div>
-      ${m.retired?'':`<div class="actions">${btn('price '+id,t.price)}${btn('go bench',t.compare)}${btn('retire '+id,t.retire,'subtle')}</div>`}`);
+      <small>${t.releaseDate} ${dayString(m.day)} · ${t.market} ${pct(m.share)}</small>
+      <div class="summary">${row(t.users,people(income.users))}${row(t.revenue,money(income.apiIncome+income.subIncome))}${row(db.plans[m.plan].name,price(s.plans[m.plan]))}${row(t.api,price(m.api))}</div>
+      ${m.retired?'':`<div class="actions">${btn('price '+id,t.price)}${btn('bench '+m.size,t.compare)}${btn('retire '+id,t.retire,'subtle')}</div>`}`);
   }).reverse().join(''));
 }
 function table(heads,rows) {
@@ -244,27 +275,31 @@ function table(heads,rows) {
     ${rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 }
 function bench() {
+  const tabs = '<div class="tags">'+db.sizes.map((size,i)=>
+    btn('bench '+i,size.hint+' · '+size.name,i===benchSize?'selected':'subtle',`aria-pressed="${i===benchSize}"`)).join('')+'</div>';
   const value = m => ranking<0?m.rating:m.scores[ranking];
-  const board = game.leaderboard().filter(m=>value(m)!=null).sort((a,b)=>value(b)-value(a));
+  const board = game.leaderboard().filter(m=>m.size===benchSize && value(m)!=null).sort((a,b)=>value(b)-value(a));
   const filters = `<div class="tags">${[t.overall,...db.agencies.map(a=>a.field)].map((label,i)=>btn('rank '+(i-1),label,ranking===i-1?'selected':'subtle')).join('')}</div>`;
-  const requests = s.models.map((m,id)=>m.retired?'':panel(title(esc(m.name),t.compare)+`<div class="cards">${db.agencies.map((a,i)=>{
+  const requests = s.models.map((m,id)=>m.retired||m.size!==benchSize?'':panel(title(esc(m.name),t.compare)+`<div class="cards">${db.agencies.map((a,i)=>{
     const item = m.reviews[i];
     return `<div class="agency"><h3>${icon(a.icon)} ${a.name}</h3><p>${a.field} · ${money(a.fee)} · ${days(a.days)}</p>
       ${!item ? btn('review '+id+' '+i,t.request,'wide') : item.score==null? f('left',{n:item.end-s.day}):`<strong>${f('points',{n:item.score})}</strong>`}</div>`;
   }).join('')}</div>`)).reverse().join('');
-  return wrap(requests+panel(title(t.rankings,filters)+table([t.rank,t.business,t.model,...db.agencies.map(a=>a.field),t.overall],
-    board.map((m,i)=>[i+1,brand(m),esc(m.name),...m.scores.map(n=>n??'—'),`<b>${m.rating??'—'}</b>`]))+`<small>${t.scoreInfo}</small>`)+
-    (!requests && s.name?empty(t.emptyModels,'go lab',t.new):''));
+  const reviews = requests ? '<div class="stack scroll reviews">'+requests+'</div>' :
+    s.name ? panel(title(t.sizeEmpty,btn('go lab',t.new,'subtle'))) : '';
+  return wrap(tabs+reviews+panel(title(t.rankings,filters)+'<div class="rank-list">'+table([t.rank,t.business,t.model,...db.agencies.map(a=>a.field),t.overall],
+    board.map((m,i)=>[i+1,brand(m),esc(m.name),...m.scores.map(n=>n??'—'),`<b>${m.rating??'—'}</b>`]))+`</div><small>${t.scoreInfo}</small>`));
 }
 function messages(items) {
   return items.length ? items.map(item=>row(dayString(item.day),esc(item.message))).join(''):`<p>${t.noNews}</p>`;
 }
 function market() {
   return wrap(`<div class="charts">${performanceChart()}${donut()}</div>`+panel(title(t.race)+
-    table([t.business,t.users,t.share,t.model,t.subscription,t.api],companies().map(c=>{
-      const model = c.company===s.name ? game.active().sort((a,b)=>b.share-a.share)[0] : c;
-      return [brand(c),people(c.share*s.users),pct(c.share),esc(model?.name??'—'),...(model?model.prices.map(price):['—','—'])];
-    })))+(s.log.length?panel(title(t.news)+messages(s.log)):''));
+    table([t.business,t.users,t.share,t.bestModel,t.within,t.subscription,t.api],companies().map((c,i)=>{
+      const model = c.share ? c.models[0] : null;
+      return [btn('breakdown '+i,brand(c)+icon('right',14),'plain company-link'),people(c.share*s.users),pct(c.share),
+        esc(model?.name??'—'),model?pct(model.share/c.share):'—',...(model?model.prices.map(price):['—','—'])];
+    })))+(s.log.length?panel(title(t.news)+'<div class="scroll news">'+messages(s.log)+'</div>'):''));
 }
 function funding() {
   return s.investments<r.loans ? `<div class="actions">${btn('invest',t.invest)}<small>${f('offer',{cash:money(r.loan),rate:pct(r.loanRate)})}</small></div>`:'';
@@ -282,10 +317,20 @@ function moneyPage() {
 
 const screens = {home,team,lab,models,bench,market,money:moneyPage};
 function display() {
+  const offsets = new Map([...app.querySelectorAll('.scroll,.table-wrap')].map(el=>
+    [el.className,[el.scrollTop,el.scrollLeft]]));
   const draft = app.querySelector('form');
   app.innerHTML = `<div class="shell ${menuOpen?'open':''}">${sidebar()}<main>${header()}
     ${page!=='home' && s.name ? `<div class="strip"><span>${f('day',{n:s.day})}</span><span>${t.cash} <b>${money(s.cash)}</b></span>${btn('step',f('step',{n:r.step}),'subtle')}</div>`:''}
     ${screens[page]()}</main></div>`;
+  if (app.dataset.screen===page && app.dataset.size===String(benchSize)) {
+    app.querySelectorAll('.scroll,.table-wrap').forEach(el=>{
+      const offset=offsets.get(el.className);
+      if (offset) [el.scrollTop,el.scrollLeft]=offset;
+    });
+  }
+  app.dataset.screen=page;
+  app.dataset.size=benchSize;
   if (draft && !draft.dataset.submitted) app.querySelector('#'+draft.id)?.replaceWith(draft);
 }
 function toast(message) {
@@ -304,10 +349,33 @@ function save(manual=false) {
     saveFailed=true;
   }
 }
+function animateClock(now) {
+  fraction+=Math.max(0,now-previousFrame)*speed/r.tickMs;
+  previousFrame=now;
+  if (fraction>=1) {
+    const elapsed=Math.floor(fraction);
+    fraction-=elapsed;
+    advance(elapsed);
+  }
+  const clock=timeOfDay();
+  document.getElementById('clock-time').textContent=clock;
+  document.getElementById('day-fill').style.transform='scaleX('+fraction+')';
+  const gauge=document.getElementById('task-progress');
+  if (gauge && s.project?.task) {
+    const task=s.project.task;
+    document.getElementById('task-time').textContent=clock;
+    gauge.value=task.duration-task.end+s.day+fraction;
+  }
+  if (speed) timer=requestAnimationFrame(animateClock);
+}
 function setSpeed(n) {
-  clearInterval(timer);
+  cancelAnimationFrame(timer);
   speed=n;
-  if (speed) timer=setInterval(()=>advance(1),r.tickMs/speed);
+  if (speed) {
+    resumeSpeed=n;
+    previousFrame=performance.now();
+    timer=requestAnimationFrame(animateClock);
+  }
 }
 function openDialog(heading,body,locked=false) {
   if (!dialog.open) {
@@ -335,12 +403,13 @@ function advance(n) {
   let stop=false;
   for (let i=0;i<n && !stop;i++) stop=game.tick();
   if (stop) {
+    fraction=0;
     setSpeed(0);
     if (s.log[0]?.day===s.day) toast(s.log[0].message);
   }
   save();
   // Keep form input and focus intact as the simulation clock runs.
-  if (app.querySelector('#design, #pricing') || page==='team' || menuOpen) {
+  if (app.querySelector('#design, #pricing') || page==='team' || (menuOpen && !stop)) {
     app.querySelector('header').outerHTML=header();
     if (app.querySelector('.strip')) {
       app.querySelector('.strip span').textContent=f('day',{n:s.day});
@@ -364,7 +433,7 @@ function act(action,a,b) {
     case 'go': go(a); break;
     case 'speed': setSpeed(+a); display();
       return;
-    case 'step': setSpeed(0); return advance(r.step);
+    case 'step': fraction=0; setSpeed(0); return advance(r.step);
     case 'save': menuOpen=false; save(true); break;
     case 'log': s.unread=false; openDialog(t.notify,messages(s.log)); break;
     case 'help': openDialog(t.help,'<ol>'+t.guide.map(line=>'<li>'+line+'</li>').join('')+'</ol>'); return;
@@ -372,7 +441,7 @@ function act(action,a,b) {
     case 'saveClose': closeDialog(); save(true); break;
     case 'close': closeDialog(); break;
     case 'reset': return ask(t.reset,t.resetAsk,'restart',s.cash<0);
-    case 'restart': previousSpeed=0; closeDialog(); game=createGame(db); s=game.s; ranking=-1; range=r.range[0]; go('home'); break;
+    case 'restart': fraction=0; resumeSpeed=1; previousSpeed=0; closeDialog(); game=createGame(db); s=game.s; ranking=-1; benchSize=start.size; range=r.range[0]; go('home'); break;
     case 'hire': game.hire(+a); toast(s.log[0].message); break;
     case 'dismiss':
       if (s.project) return toast(t.teamBusy);
@@ -382,6 +451,9 @@ function act(action,a,b) {
     case 'choose': game.choose(+a); if (s.project.task && !speed) setSpeed(1); break;
     case 'stop': return ask(t.stop,t.stopAsk,'cancel');
     case 'cancel': game.cancel(); previousSpeed=0; closeDialog(); break;
+    case 'breakdown': return breakdown(+a);
+    case 'plans': return openDialog(t.plans,planForm());
+    case 'bench': benchSize=+a; go('bench'); break;
     case 'price': return openDialog(esc(s.models[a].name)+' · '+t.price,priceForm(+a));
     case 'retire': return ask(t.retire,f('retireAsk',{name:esc(s.models[a].name)}),'remove '+a);
     case 'remove': game.retire(+a); closeDialog(); break;
@@ -414,14 +486,19 @@ document.addEventListener('submit',event=>{
     } else if (form.id==='design') {
       game.begin(name,+data.get('size'),+data.get('base'));
       setSpeed(0);
+    } else if (form.id==='plans') {
+      game.setPlans(db.plans.map((_,i)=>+data.get('plan'+i)));
+      closeDialog();
+      toast(t.plansChanged);
     } else if (form.id==='pricing') {
-      const prices=[+data.get('price0'),+data.get('price1')];
+      const plan=+data.get('plan'), api=+data.get('api');
       if (form.dataset.id==='') {
-        game.launch(prices);
+        benchSize=s.project.size;
+        game.launch(plan,api);
         setSpeed(0);
         go('bench');
       } else {
-        game.reprice(+form.dataset.id,prices);
+        game.reprice(+form.dataset.id,plan,api);
         closeDialog();
       }
       toast(s.log[0].message);
@@ -450,6 +527,12 @@ app.addEventListener('pointermove',e=>{
   const tip=plot.querySelector('.tip');
   tip.style.left=Math.max(0,Math.min(box.width-tip.offsetWidth,e.clientX-box.left))+'px';
   tip.innerHTML=dayString(times[i])+series.map(c=>row(dot(c.color)+esc(c.name),c.values[i]?.toFixed(r.scoreDigits)??'—')).join('');
+});
+document.addEventListener('keydown',event=>{
+  if (event.code!=='Space' || !s.name || dialog.open || event.altKey || event.ctrlKey || event.metaKey ||
+      event.isComposing || event.target.isContentEditable || event.target.closest('input,textarea,select')) return;
+  event.preventDefault();
+  if (!event.repeat) act('speed',speed?0:resumeSpeed);
 });
 document.addEventListener('visibilitychange',()=>{
   if (document.hidden && speed) {

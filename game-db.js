@@ -7,14 +7,24 @@ window.GAME_DB = {
     "date": "2026-01-01", "cash": 5000000, "company": "Nova AI", "model": "Nova",
     "users": 12500000, "subscription": 20, "api": 4, "size": 0
   },
+  "plans": [
+    {"name":"엔트리","monthly":10},
+    {"name":"중급","monthly":20},
+    {"name":"플래그십","monthly":40}
+  ],
+  "npcLineup": [
+    {"suffix":" Mini","penalty":9,"subFactor":0.55,"apiFactor":0.4},
+    {"suffix":" Plus","penalty":4,"subFactor":0.85,"apiFactor":0.75},
+    {"suffix":"","penalty":0,"subFactor":1,"apiFactor":1}
+  ],
   "rules": {
     "dayMs": 86400000, "month": 30, "maxName": 22, "logLimit": 60, "history": 185,
-    "speeds": [0, 1, 3, 10], "tickMs": 1600, "shareDigits": 1, "mix": 0.5, "step": 7, "candidateCount": 6, "refresh": 10000,
+    "speeds": [0, 1, 3, 10], "tickMs": 1600, "hours": 24, "minutes": 60, "clockDigits": 2, "shareDigits": 1, "mix": 0.5, "step": 7, "candidateCount": 6, "refresh": 10000,
     "hireMonths": 1, "maxTeam": 10, "skillUnit": 100, "speedBonus": 0.7,
     "skillBonus": 6, "experience": 1, "experienceCap": 99,
     "initialAbility": 20, "reuse": 0.38, "reuseLimit": 32, "limit": 99.9,
     "softCap": 80, "tail": 30, "learning": 2, "learningLimit": 15,
-    "npcInterval": [38, 76], "npcGain": [1.6, 4.8], "npcGap": 36, "npcReversion": 0.018,
+    "npcInterval": [25, 52], "npcGain": [3.8, 7.2], "npcGap": 36, "npcReversion": 0.16,
     "userGrowth": 0.0008, "userCap": 100000000, "adoption": 0.11,
     "sensitivity": 0.105, "trust": 0.58, "reviewBonus": 0.18, "reviewNoise": 2.5,
     "priceWeight": 0.58, "apiWeight": 0.26, "brand": 0.64, "loyalty": 0.32,
@@ -134,7 +144,8 @@ window.GAME_DB = {
     "help": "게임 안내",
     "guide": [
       "AI 연구원과 ML 엔지니어를 채용하세요. 데이터 과학자는 정제와 검증을 돕습니다.",
-      "모델 규모와 단계별 학습 방식을 선택하세요. 상단 재생 버튼으로 시간을 진행합니다.",
+      "모델 규모와 단계별 학습 방식을 선택하세요. 스페이스바로 시간을 멈추거나 다시 진행합니다.",
+      "모델 관리에서 회사 구독료를 설정하세요. 모델마다 요금제와 API 단가를 선택할 수 있습니다.",
       "출시 후 평가를 의뢰하세요. 세 기관의 평균 점수가 종합 순위에 반영됩니다.",
       "가격과 성능에 따라 사용자가 이동합니다. 수익을 다음 모델에 투자해 시장 1위에 도전하세요."
     ],
@@ -184,7 +195,16 @@ window.GAME_DB = {
     "estimate": "내부 평가",
     "emptyModels": "아직 출시한 모델이 없습니다",
     "myModels": "출시 모델",
-    "price": "요금 설정",
+    "price": "요금제 · API",
+    "plans": "회사 구독 요금제",
+    "plan": "구독 등급",
+    "plansHint": "등급별 월 구독료는 해당 등급의 모든 모델에 적용됩니다.",
+    "plansChanged": "회사 구독료 변경",
+    "bestModel": "인기 1위 모델",
+    "within": "회사 내 비중",
+    "breakdown": "모델별 점유율",
+    "sizeEmpty": "이 규모로 출시한 모델이 없습니다",
+    "shortcut": "스페이스바 · 일시정지 / 재개",
     "subscription": "월 구독료",
     "api": "API 요금",
     "unit": "100만 토큰당",
